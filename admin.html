@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>nugcodeacc — admin</title>
+<style>
+  :root{--y:#ffc61a;--line:#3a3214;--card:#17150e}
+  *{box-sizing:border-box} body{margin:0;background:#0b0b0b;color:#fff;font:15px/1.4 system-ui,-apple-system,sans-serif;padding:14px;max-width:900px;margin:auto}
+  h1{color:var(--y);margin:4px 0 12px;font-size:22px} h2{font-size:17px;margin:0 0 10px}
+  .box{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:14px}
+  button{font:600 14px system-ui,sans-serif;border:0;border-radius:9px;padding:8px 11px;background:var(--y);color:#111;cursor:pointer;margin:3px 3px 3px 0}
+  button.g{background:#2a2614;color:#fff} button.r{background:#c0392b;color:#fff}
+  input,select{font:15px system-ui,sans-serif;padding:8px 10px;border-radius:9px;border:1px solid #4a4020;background:#0e0d09;color:#fff;margin:3px 3px 3px 0}
+  .acc{border-top:1px solid var(--line);padding:10px 0}
+  .tag{display:inline-block;font-size:12px;padding:2px 7px;border-radius:20px;margin-right:4px;background:#2a2614}
+  .active{background:#1f6b35}.locked{background:#6b5a1f}.banned{background:#7a1f1f}.admin{background:#1f4a7a}.flag{background:#8a3a00}
+  .muted{opacity:.6;font-size:13px} .code{font:700 16px ui-monospace,monospace;color:var(--y)}
+  pre{white-space:pre-wrap;font-size:12px;background:#0e0d09;padding:8px;border-radius:8px;max-height:260px;overflow:auto}
+</style>
+</head>
+<body>
+<h1>nugcodeacc admin</h1>
+<div id="app">Loading…</div>
+<script>
+const API = 'https://br-quiet-block-bipdntjo-nca.compute.c-5.ap-southeast-1.aws.neon.tech';
+const T = (() => { try { return localStorage.getItem('nca_token'); } catch (e) { return null; } })();
+const app = document.getElementById('app');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const ago = t => { if (!t) return 'never'; const s = (Date.now() - new Date(t)) / 1000; return s < 60 ? 'just now' : s < 3600 ? Math.floor(s / 60) + 'm ago' : s < 86400 ? Math.floor(s / 3600) + 'h ago' : Math.floor(s / 86400) + 'd ago'; };
+async function api(path, body) {
+  const r = await fetch(API + path, { method: body ? 'POST' : 'GET', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + (T || '') }, body: body ? JSON.stringify(body) : undefined });
+  return r.json();
+}
+let D = null, filter = 'all', search = '';
+
+async function load() {
+  if (!T) return app.innerHTML = '<div class="box">Sign in first on the <a href="login.html" style="color:#ffc61a">sign-in page</a>.</div>';
+  D = await api('/admin/list', {});
+  if (D.error) return app.innerHTML = `<div class="box">${esc(D.error)} <a href="login.html" style="color:#ffc61a">Sign in</a></div>`;
+  render();
+}
+
+function render() {
+  const open = D.open_until && new Date(D.open_until) > new Date();
+  const counts = { all: D.accounts.length, locked: 0, active: 0, banned: 0, flagged: 0 };
+  D.accounts.forEach(a => { counts[a.status]++; if (a.flag) counts.flagged++; });
+  const list = D.accounts.filter(a => (filter === 'all' || (filter === 'flagged' ? a.flag : a.status === filter)) &&
+    (!search || (a.email + ' ' + a.name + ' ' + (a.invited_by_name || '')).toLowerCase().includes(search)));
+  app.innerHTML = `
+  <div class="box"><h2>🚪 Open doors ${open ? '<span class="tag active">OPEN until ' + new Date(D.open_until).toLocaleString() + '</span>' : '<span class="tag">closed</span>'}</h2>
+    <div class="muted">While open, anyone who signs up gets in straight away (no code needed). They’re tagged “open”.</div>
+    <button onclick="openDoors(2)">Open 2h</button><button onclick="openDoors(24)">Open 1 day</button><button onclick="openDoors(168)">Open 1 week</button>${open ? '<button class="r" onclick="openDoors(0)">Close now</button>' : ''}</div>
+  <div class="box"><h2>🏫 Class links</h2>
+    <input id="ll" placeholder="Label (e.g. Mr Tan’s class)" style="width:220px"><input id="lm" type="number" value="40" style="width:80px" title="max uses"><select id="lh"><option value="24">1 day</option><option value="72">3 days</option><option value="168">1 week</option></select><button onclick="mkLink()">Make class code</button>
+    ${D.links.map(l => { const live = new Date(l.expires_at) > new Date() && l.uses < l.max_uses; return `<div class="acc"><span class="code">${esc(l.code)}</span> ${esc(l.label)} · ${l.uses}/${l.max_uses} used · ${live ? 'ends ' + new Date(l.expires_at).toLocaleString() + ` <button class="g" onclick="endLink('${l.code}')">End now</button>` : '<span class="muted">ended</span>'}</div>`; }).join('')}
+  </div>
+  <div class="box"><h2>👥 Players</h2>
+    ${['all', 'locked', 'active', 'banned', 'flagged'].map(f => `<button class="${filter === f ? '' : 'g'}" onclick="filter='${f}';render()">${f} (${counts[f]})</button>`).join('')}
+    <br><input id="sq" placeholder="Search name / email / inviter" value="${esc(search)}" style="width:100%">
+    ${list.map(acc).join('') || '<p class="muted">Nobody here.</p>'}
+  </div>
+  <div class="box"><h2>⚙️ Settings</h2>
+    Invites per player <input id="ip" type="number" value="${esc(D.settings.invites_per_player)}" style="width:70px"> after <input id="ia" type="number" value="${esc(D.settings.invite_after_days)}" style="width:70px"> days
+    <br>Allowed email domains<br><textarea id="dm" style="width:100%;height:70px;background:#0e0d09;color:#fff;border:1px solid #4a4020;border-radius:9px">${esc(D.domains.join(', '))}</textarea>
+    <button onclick="saveSettings()">Save settings</button></div>`;
+  const sq = document.getElementById('sq'); sq.oninput = () => { search = sq.value.toLowerCase(); const p = sq.selectionStart; render(); const n = document.getElementById('sq'); n.focus(); n.setSelectionRange(p, p); };
+}
+
+function acc(a) {
+  const sk = a.skill ? ` · skill: ${esc(a.skill.verdict || '')} ${a.skill.ms ? (a.skill.ms / 1000).toFixed(1) + 's' : ''}` : '';
+  return `<div class="acc" id="a_${a.id}">
+    <b>${esc(a.name)}</b> <span class="tag ${a.status}">${a.status}</span>${a.role === 'admin' ? '<span class="tag admin">admin</span>' : ''}${a.flag ? `<span class="tag flag">⚑ ${esc(a.flag)}</span>` : ''}${!a.rules_ok ? '<span class="tag">rules not done</span>' : ''}
+    <div class="muted">${esc(a.email)} · joined ${ago(a.created_at)} · seen ${ago(a.last_seen)}<br>
+    via ${esc(a.via || '—')}${a.invited_by_name ? ` · invited by <b>${esc(a.invited_by_name)}</b>` : ''} · invited ${a.invited_count} · invites left ${a.invites_left}${sk}${a.note ? '<br>note: ' + esc(a.note) : ''}</div>
+    ${a.status !== 'active' && a.status !== 'banned' ? `<button onclick="act('${a.id}','approve')">Approve</button>` : ''}
+    ${a.status === 'banned' ? `<button class="g" onclick="act('${a.id}','unban')">Unban</button>` : `<button class="r" onclick="act('${a.id}','ban')">Ban</button><button class="r" onclick="branch('${a.id}',${a.invited_count})">Ban branch</button>`}
+    <button class="g" onclick="flag('${a.id}')">⚑ Flag</button><button class="g" onclick="inv('${a.id}',${a.invites_left})">Invites</button><button class="g" onclick="note('${a.id}')">Note</button><button class="g" onclick="ev('${a.id}')">Log</button>
+    <div id="ev_${a.id}"></div></div>`;
+}
+
+async function act(id, action, value) { const r = await api('/admin/act', { id, action, value }); if (r.error) alert(r.error); load(); }
+function branch(id, n) { if (confirm(`Ban this player AND everyone they invited (and everyone those people invited)? Their inviter also loses their invites.`)) api('/admin/act', { id, action: 'banbranch' }).then(r => { alert(r.error || `Banned ${r.banned} account(s).`); load(); }); }
+function flag(id) { const v = prompt('Flag reason (empty to clear), e.g. "probably Amos"'); if (v !== null) act(id, 'flag', v.trim()); }
+function note(id) { const v = prompt('Note (empty to clear)'); if (v !== null) act(id, 'note', v.trim()); }
+function inv(id, n) { const v = prompt('Invites left:', n); if (v !== null) act(id, 'invites', Number(v)); }
+async function ev(id) { const box = document.getElementById('ev_' + id); if (box.innerHTML) return box.innerHTML = ''; const r = await api('/admin/events', { id }); box.innerHTML = '<pre>' + esc(r.events.map(e => new Date(e.created_at).toLocaleString() + '  ' + e.kind + '  ' + (e.data ? JSON.stringify(e.data) : '')).join('\n') || 'nothing yet') + '</pre>'; }
+async function openDoors(hours) { await api('/admin/open', { hours }); load(); }
+async function mkLink() { const r = await api('/admin/link', { label: document.getElementById('ll').value || 'Class link', max: Number(document.getElementById('lm').value), hours: Number(document.getElementById('lh').value) }); if (r.code) prompt('Class code (give this to the teacher):', r.code); load(); }
+async function endLink(code) { await api('/admin/unlink', { code }); load(); }
+async function saveSettings() { await api('/admin/settings', { invites_per_player: Number(document.getElementById('ip').value), invite_after_days: Number(document.getElementById('ia').value), domains: document.getElementById('dm').value.split(/[\s,]+/).filter(Boolean) }); load(); }
+load();
+</script>
+</body>
+</html>

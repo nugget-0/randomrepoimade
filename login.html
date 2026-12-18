@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>nugcodeacc — sign in</title>
+<style>
+  :root{--y:#ffc61a;--bg:#0b0b0b;--card:#17150e;--line:#3a3214}
+  *{box-sizing:border-box}
+  body{margin:0;min-height:100vh;background:radial-gradient(circle at 50% 0%,#2a2410,var(--bg) 65%);color:#fff;font:16px/1.45 system-ui,-apple-system,Segoe UI,sans-serif;display:flex;align-items:center;justify-content:center;padding:18px}
+  .card{width:100%;max-width:400px;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:26px 22px}
+  h1{margin:0 0 4px;font-size:24px;color:var(--y)} h2{margin:0 0 8px;font-size:20px}
+  p{margin:6px 0 14px;opacity:.85} .muted{opacity:.6;font-size:14px}
+  input{width:100%;font:17px system-ui,sans-serif;padding:13px 14px;border-radius:12px;border:1px solid #4a4020;background:#0e0d09;color:#fff;margin:6px 0 12px}
+  input:focus{outline:2px solid var(--y);border-color:transparent}
+  button{width:100%;font:600 17px system-ui,sans-serif;padding:14px;border:0;border-radius:12px;background:var(--y);color:#111;cursor:pointer;margin-top:4px}
+  button.ghost{background:transparent;color:var(--y);border:1px solid var(--line)}
+  button:disabled{opacity:.5;cursor:default}
+  .err{color:#ff7a6a;min-height:20px;font-size:14px;margin:4px 0}
+  .rules{background:#0e0d09;border:1px solid var(--line);border-radius:12px;padding:12px 14px;max-height:230px;overflow:auto;margin:8px 0 12px}
+  .rules li{margin:0 0 10px}
+  .opt{display:block;text-align:left;background:#0e0d09;color:#fff;border:1px solid #4a4020;font-weight:500;margin:8px 0}
+  .opt.sel{border-color:var(--y);background:#2a2410}
+  .code{font:700 22px ui-monospace,monospace;letter-spacing:3px;color:var(--y)}
+  .row{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line)}
+  .who{background:#0e0d09;border-radius:12px;padding:10px 12px;margin:10px 0;font-size:14px}
+  a{color:var(--y)}
+</style>
+</head>
+<body>
+<div class="card" id="app"><h1>nugcodeacc</h1><p>Loading…</p></div>
+<script>
+const API = 'https://br-quiet-block-bipdntjo-nca.compute.c-5.ap-southeast-1.aws.neon.tech';
+const q = new URLSearchParams(location.search);
+const ORIGIN = q.get('origin') || '', MODE = q.get('mode') || '', RETURN = q.get('return') || '', GAME = q.get('game') || '';
+const okOrigin = /^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(ORIGIN) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(ORIGIN);
+const okReturn = okOrigin && RETURN.startsWith(ORIGIN + '/');
+const app = document.getElementById('app');
+const tok = { get: () => { try { return localStorage.getItem('nca_token'); } catch (e) { return null; } }, set: v => { try { v ? localStorage.setItem('nca_token', v) : localStorage.removeItem('nca_token'); } catch (e) {} } };
+let EMAIL = '', ME = null, justMade = false;
+
+async function api(path, body) {
+  const r = await fetch(API + path, { method: body ? 'POST' : 'GET', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + (tok.get() || '') }, body: body ? JSON.stringify(body) : undefined });
+  const d = await r.json().catch(() => ({ error: 'Network error' }));
+  d._status = r.status; return d;
+}
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+function view(html) { app.innerHTML = '<h1>nugcodeacc</h1>' + html; const i = app.querySelector('input'); if (i) i.focus(); }
+function busy(btn, on) { btn.disabled = on; }
+const forGame = () => okOrigin ? `<div class="who">Signing in to <b>${esc(GAME || ORIGIN)}</b><br><span class="muted">${esc(ORIGIN)}</span></div>` : '';
+
+function deliver() {
+  const t = tok.get();
+  if (okOrigin && MODE === 'popup' && window.opener) {
+    window.opener.postMessage({ nca: 1, token: t }, ORIGIN);
+    view('<h2>You’re in! 🎉</h2><p>You can close this window and go back to the game.</p>');
+    setTimeout(() => window.close(), 600);
+  } else if (okReturn && MODE === 'redirect') {
+    location.href = RETURN + '#nca_token=' + t;
+  } else home();
+}
+
+async function start() {
+  if (!tok.get()) return emailStep();
+  const d = await api('/me');
+  if (d._status === 401) { tok.set(null); return emailStep(); }
+  if (!d.me) return view('<p>Can’t reach nugcodeacc. Check your internet.</p><button onclick="start()">Retry</button>');
+  ME = d.me;
+  if (ME.status === 'banned') return view('<h2>Account banned</h2><p>This account can’t play Nugget games.</p><button class="ghost" onclick="signOut()">Use a different email</button>');
+  if (justMade) { justMade = false; return nameStep(); }
+  if (!ME.rules_ok) return rulesStep();
+  if (ME.status === 'locked') return lockedStep();
+  if (okOrigin) return view(forGame() + `<p>Signed in as <b>${esc(ME.name)}</b><br><span class="muted">${esc(ME.email)}</span></p><button id="go">Continue</button><button class="ghost" onclick="signOut()" style="margin-top:10px">Not you? Switch account</button>`), (document.getElementById('go').onclick = deliver);
+  home();
+}
+
+function emailStep(msg) {
+  view(forGame() + `<h2>Sign in</h2><p>We’ll email you a 6-digit code. Use Gmail, Outlook, iCloud, Yahoo or your school email.</p>
+    <input id="em" type="email" autocomplete="email" placeholder="you@gmail.com" value="${esc(EMAIL)}">
+    <div class="err" id="er">${esc(msg || '')}</div><button id="b">Send code</button>`);
+  const b = document.getElementById('b'), em = document.getElementById('em');
+  em.onkeydown = e => { if (e.key === 'Enter') b.click(); };
+  b.onclick = async () => {
+    EMAIL = em.value.trim().toLowerCase(); busy(b, true);
+    const d = await api('/send', { email: EMAIL }); busy(b, false);
+    if (d.sent) codeStep(); else document.getElementById('er').textContent = d.error || 'Something went wrong.';
+  };
+}
+
+function codeStep() {
+  view(`<h2>Check your email</h2><p>We sent a code to <b>${esc(EMAIL)}</b>. It might be in spam.</p>
+    <input id="c" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="123456">
+    <input id="u" placeholder="Invite or class code (if you have one)" autocapitalize="characters">
+    <div class="err" id="er"></div><button id="b">Sign in</button><button class="ghost" id="back" style="margin-top:10px">Use a different email</button>`);
+  const b = document.getElementById('b'), c = document.getElementById('c');
+  c.onkeydown = e => { if (e.key === 'Enter') b.click(); };
+  document.getElementById('back').onclick = () => emailStep();
+  b.onclick = async () => {
+    busy(b, true);
+    const d = await api('/verify', { email: EMAIL, code: c.value.trim(), unlock: document.getElementById('u').value.trim() });
+    busy(b, false);
+    if (!d.token) return document.getElementById('er').textContent = d.error || 'Something went wrong.';
+    tok.set(d.token);
+    justMade = Date.now() - new Date(d.me.created_at).getTime() < 120000;
+    start();
+  };
+}
+
+function nameStep() {
+  view(`<h2>Pick a display name</h2><p>This is what other players see.</p><input id="n" maxlength="24" value="${esc(ME.name)}"><div class="err" id="er"></div><button id="b">Next</button>`);
+  const b = document.getElementById('b');
+  b.onclick = async () => { busy(b, true); const d = await api('/name', { name: document.getElementById('n').value }); busy(b, false); if (d.ok) start(); else document.getElementById('er').textContent = d.error; };
+}
+
+function rulesStep() {
+  const t0 = Date.now(); let scrolled = false;
+  const opts = [['nothing', 'Nothing happens, it’s fine'], ['them', 'Only my friend gets banned'], ['both', 'Both accounts can get banned']].sort(() => Math.random() - .5);
+  view(`<h2>The rules</h2><p>Read these — there’s a question at the end.</p>
+    <div class="rules" id="rl"><ol>
+      <li><b>One account per person.</b> Don’t make extra accounts.</li>
+      <li><b>Don’t share your account.</b> Never let someone else sign in as you, and don’t sign in for anyone.</li>
+      <li><b>If a banned player uses your account, both accounts can get banned.</b> Same if you invite someone who gets banned — you can lose your invites too.</li>
+      <li><b>Invite codes are for people you actually know.</b> Whoever you invite is linked to you.</li>
+      <li><b>What we store:</b> your email, your display name, when you sign in, and stuff the games report (like scores). It’s only used to run the games, and never sold or shared.</li>
+    </ol><p class="muted">That’s it. Have fun!</p></div>
+    <p><b>If you let a banned friend play on your account, what happens?</b></p>
+    ${opts.map(o => `<button class="opt" data-v="${o[0]}">${o[1]}</button>`).join('')}
+    <div class="err" id="er"></div><button id="b" disabled>I agree to the rules</button>`);
+  let pick = null; const b = document.getElementById('b'), rl = document.getElementById('rl');
+  rl.onscroll = () => { if (rl.scrollTop + rl.clientHeight >= rl.scrollHeight - 8) scrolled = true; };
+  if (rl.scrollHeight <= rl.clientHeight + 8) scrolled = true;
+  app.querySelectorAll('.opt').forEach(x => x.onclick = () => { app.querySelectorAll('.opt').forEach(y => y.classList.remove('sel')); x.classList.add('sel'); pick = x.dataset.v; b.disabled = false; });
+  b.onclick = async () => {
+    busy(b, true);
+    const d = await api('/rules', { answer: pick, ms: Date.now() - t0, scrolled });
+    busy(b, false);
+    if (d.ok) start(); else document.getElementById('er').textContent = d.error || 'Try again.';
+  };
+}
+
+function lockedStep() {
+  view(forGame() + `<h2>You need a code</h2><p>New accounts need an <b>invite code</b> from a friend who already plays, or a <b>class code</b> from your teacher.</p>
+    <input id="u" placeholder="ABCD1234" autocapitalize="characters"><div class="err" id="er"></div><button id="b">Unlock</button>
+    <p class="muted" style="margin-top:14px">Signed in as ${esc(ME.email)} · <a href="#" onclick="signOut();return false">switch</a></p>`);
+  const b = document.getElementById('b');
+  b.onclick = async () => { busy(b, true); const d = await api('/unlock', { code: document.getElementById('u').value }); busy(b, false); if (d.ok) start(); else document.getElementById('er').textContent = d.error; };
+}
+
+async function home() {
+  const d = await api('/me'); ME = d.me;
+  const inv = (ME.invites || []).map(i => `<div class="row"><span class="code" style="font-size:16px">${esc(i.code)}</span><span class="muted">${i.used ? 'used' : 'not used yet'}</span></div>`).join('');
+  view(`<h2>Hi ${esc(ME.name)} 👋</h2><p class="muted">${esc(ME.email)}</p>
+    <p><b>Invites left:</b> ${ME.role === 'admin' ? '∞' : ME.invites_left}${ME.role !== 'admin' && !ME.invites_left ? '<br><span class="muted">Players get invites after a week of playing.</span>' : ''}</p>
+    ${inv}<div class="err" id="er"></div>
+    <button id="mk" ${ME.role !== 'admin' && !ME.invites_left ? 'disabled' : ''}>Make an invite code</button>
+    ${ME.role === 'admin' ? '<button class="ghost" style="margin-top:10px" onclick="location.href=\'admin.html\'">Admin panel</button>' : ''}
+    <button class="ghost" style="margin-top:10px" onclick="signOut()">Sign out</button>`);
+  document.getElementById('mk').onclick = async () => { const r = await api('/invite', {}); if (r.code) home(); else document.getElementById('er').textContent = r.error; };
+}
+
+async function signOut() { await api('/logout', {}).catch(() => {}); tok.set(null); ME = null; emailStep(); }
+start();
+</script>
+</body>
+</html>
