@@ -74,7 +74,53 @@ async function start() {
   home();
 }
 
+let PASS = '';
+async function captchaStep(msg) {
+  view(forGame() + '<h2>Quick check</h2><p>Loading…</p>');
+  const c = await api('/captcha', {});
+  if (!c.stages) return view(`<p>${esc(c.error || 'Can’t load the check.')}</p><button onclick="captchaStep()">Retry</button>`);
+  const answers = [], t0 = Date.now(); let i = 0;
+  const bar = n => `<div style="display:flex;gap:6px;margin:6px 0 12px">${[0, 1, 2, 3, 4].map(k => `<div style="flex:1;height:6px;border-radius:3px;background:${k < n ? 'var(--y)' : '#3a3214'}"></div>`).join('')}</div>`;
+  function stage(err) {
+    const s = c.stages[i], tap = s.type === 'order' || s.type === 'odd';
+    view(forGame() + `<h2>Quick check · ${i + 1}/5</h2>${bar(i)}<p><b>${esc(s.prompt)}</b></p>
+      <div id="cv" style="position:relative;${tap ? 'cursor:pointer' : ''}">${s.svg}</div>
+      ${tap ? '<p class="muted" id="tp">Tap the picture.</p>' : `<input id="ca" inputmode="numeric" autocomplete="off" placeholder="Answer">`}
+      <div class="err" id="er">${esc(err || msg || '')}</div>${tap ? '<button class="ghost" id="rs">Start this one again</button>' : '<button id="nx">Next</button>'}`);
+    msg = '';
+    if (!tap) {
+      const inp = document.getElementById('ca'), nx = document.getElementById('nx');
+      inp.onkeydown = e => { if (e.key === 'Enter') nx.click(); };
+      nx.onclick = () => { if (!inp.value.trim()) return; answers[i] = inp.value.trim(); next(); };
+      return;
+    }
+    const cv = document.getElementById('cv'), taps = [];
+    document.getElementById('rs').onclick = () => stage();
+    cv.onclick = e => {
+      const box = cv.querySelector('svg').getBoundingClientRect();
+      const x = (e.clientX - box.left) / box.width, y = (e.clientY - box.top) / box.height;
+      if (s.type === 'odd') { answers[i] = Math.min(2, Math.floor(y * 3)) * 3 + Math.min(2, Math.floor(x * 3)); return next(); }
+      taps.push({ x, y });
+      const dot = document.createElement('div');
+      dot.textContent = taps.length;
+      dot.style.cssText = `position:absolute;left:${x * 100}%;top:${y * box.height}px;transform:translate(-50%,-50%);width:26px;height:26px;border-radius:50%;background:#fff;color:#111;font:700 14px system-ui;display:flex;align-items:center;justify-content:center;pointer-events:none`;
+      cv.appendChild(dot);
+      if (taps.length === s.taps) { answers[i] = taps; setTimeout(next, 250); }
+    };
+  }
+  async function next() {
+    i++;
+    if (i < 5) return stage();
+    view(forGame() + `<h2>Checking…</h2>${bar(5)}`);
+    const r = await api('/captcha/check', { id: c.id, answers, ms: Date.now() - t0 });
+    if (r.pass) { PASS = r.pass; return emailStep(); }
+    captchaStep(r.error || 'Wrong — try a new one.');
+  }
+  stage();
+}
+
 function emailStep(msg) {
+  if (!PASS) return captchaStep(msg);
   view(forGame() + `<h2>Sign in</h2><p>We’ll email you a 6-digit code. Use Gmail, Outlook, iCloud, Yahoo or your school email.</p>
     <input id="em" type="email" autocomplete="email" placeholder="you@gmail.com" value="${esc(EMAIL)}">
     <div class="err" id="er">${esc(msg || '')}</div><button id="b">Send code</button>`);
@@ -82,8 +128,10 @@ function emailStep(msg) {
   em.onkeydown = e => { if (e.key === 'Enter') b.click(); };
   b.onclick = async () => {
     EMAIL = em.value.trim().toLowerCase(); busy(b, true);
-    const d = await api('/send', { email: EMAIL }); busy(b, false);
-    if (d.sent) codeStep(); else document.getElementById('er').textContent = d.error || 'Something went wrong.';
+    const d = await api('/send', { email: EMAIL, captcha: PASS }); busy(b, false);
+    if (d.sent) { PASS = ''; codeStep(); }
+    else if (d.code === 'captcha') { PASS = ''; captchaStep('That check expired — do a new one.'); }
+    else document.getElementById('er').textContent = d.error || 'Something went wrong.';
   };
 }
 
